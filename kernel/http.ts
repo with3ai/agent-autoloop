@@ -4,6 +4,7 @@ import { whose, type Environment } from "./credentials.ts";
 import { AuthError, Conflict, InputError, NotFound } from "./errors.ts";
 import type { Row, View } from "./evolve.ts";
 import { agentsOf, cancels, cardView, configuration } from "./query.ts";
+import type { StateView } from "./state.ts";
 
 export type Services = {
   now(): number;
@@ -11,7 +12,7 @@ export type Services = {
   environment: Environment;
   commit: string;
   dispatch(type: string, args: any[], now: number): any;
-  state(now: number, before?: number): unknown;
+  state(now: number, before?: number, view?: StateView): unknown;
   why(id: number): unknown;
   card(token: string): Row | undefined;
   wait(until: number, signal: AbortSignal): Promise<void>;
@@ -195,7 +196,9 @@ function state(call: Call) {
   requireKey(call, "owner");
   const before = call.url.searchParams.get("before");
   if (before !== null && !POSITIVE_ID.test(before)) throw new InputError("编号不正确");
-  return json(call.services.state(call.now, before === null ? undefined : Number(before)));
+  const view = call.url.searchParams.get("view");
+  if (view !== null && view !== "cards") throw new InputError("视图参数不正确");
+  return json(call.services.state(call.now, before === null ? undefined : Number(before), view ?? undefined));
 }
 
 function stream(call: Call) {
@@ -246,6 +249,13 @@ async function route(call: Call): Promise<Response> {
   }
   if (method === "POST" && action === "result") return json(act(call, "finish", runId, token, await readJson(request)));
   if (method === "GET" && path === "/v1/cards/next") return nextCard(call);
+  const singleCard = /^\/v1\/cards\/([1-9][0-9]*)$/.exec(path);
+  if (method === "GET" && singleCard) {
+    requireKey(call, "owner");
+    const found = call.view.get("cards", Number(singleCard[1]));
+    if (!found) throw new NotFound("没有这张卡片");
+    return json({ card: cardView(found, services.environment) });
+  }
   const card = /^\/v1\/cards\/([1-9][0-9]*)\/(delivered|failed|answer|resolve)$/.exec(path);
   if (method === "POST" && card) return cardAction(call, Number(card[1]), card[2]);
   if (method === "GET" && path === "/v1/state") return state(call);
