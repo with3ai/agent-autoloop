@@ -4,6 +4,7 @@
 // SQLite cache_size pragma fails to apply or triggers an unnecessary projection rebuild.
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
 import { performance } from "node:perf_hooks";
 import { setup } from "./helpers.ts";
@@ -109,6 +110,92 @@ test("GET /v1/state?view=cards returns only cards without runs or totals and val
   assert.equal(updated.status, 200);
   assert.ok(!updated.json.cards.some((c: any) => c.id === created.card));
   assert.ok(updated.json.recentCards.some((c: any) => c.id === created.card && c.state === "decided"));
+});
+
+test("external event then local card write refreshes aggregate state", () => {
+  const writerCode = `const h = await import(${JSON.stringify(new URL("../host/runtime.ts", import.meta.url).href)}); h.ingest("app", { id: "external", type: "feedback.new", subject: "external" }); h.db.close();`;
+  const script = `
+    const runtime = await import(${JSON.stringify(new URL("../host/runtime.ts", import.meta.url).href)});
+    const key = runtime.addKey("owner", "owner");
+    runtime.ingest("app", { id: "seed", type: "feedback.new", subject: "seed" });
+    const { makeHandler } = await import(${JSON.stringify(new URL("../host/server.ts", import.meta.url).href)});
+    const app = makeHandler();
+    const state = async () => (await app.handle(new Request("http://localhost/v1/state?before=1", { headers: { authorization: "Bearer " + key } }))).json();
+    const before = await state();
+    const { spawnSync } = await import("node:child_process");
+    const write = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", ${JSON.stringify(writerCode)}], { env: process.env, encoding: "utf8" });
+    assert.equal(write.status, 0, write.stderr);
+    runtime.createCard({ key: "local", kind: "ask", title: "local", text: "local", options: ["OK"] });
+    const after = await state();
+    const fresh = runtime.stateOf();
+    assert.equal(after.sources.find(x => x.id === "app").events, fresh.sources.find(x => x.id === "app").events);
+    assert.equal(after.totals.queued, fresh.totals.queued);
+    app.close(); runtime.db.close();
+  `;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--input-type=module",
+      "-e",
+      `import assert from "node:assert/strict"; ${script}`,
+    ],
+    {
+      env: {
+        ...process.env,
+        AGENT_AUTOLOOP_HOME: `${process.env.AGENT_AUTOLOOP_HOME}/external-event`,
+        AGENT_AUTOLOOP_RULES: process.env.AGENT_AUTOLOOP_RULES,
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(child.status, 0, child.stderr);
+});
+
+test("external CLI run change then local card write refreshes queued totals", () => {
+  const script = `
+    import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    const home = process.env.AGENT_AUTOLOOP_HOME;
+    mkdirSync(home, { recursive: true });
+    const rulesPath = home + "/rules.json";
+    copyFileSync(${JSON.stringify(new URL("./rules.fixture.json", import.meta.url).pathname)}, rulesPath);
+    const runtime = await import(${JSON.stringify(new URL("../host/runtime.ts", import.meta.url).href)});
+    const key = runtime.addKey("owner", "owner");
+    runtime.ingest("app", { id: "seed", type: "feedback.new", subject: "seed" });
+    const { makeHandler } = await import(${JSON.stringify(new URL("../host/server.ts", import.meta.url).href)});
+    const app = makeHandler();
+    const state = async () => (await app.handle(new Request("http://localhost/v1/state?before=1", { headers: { authorization: "Bearer " + key } }))).json();
+    const before = await state();
+    const rules = JSON.parse(readFileSync(rulesPath, "utf8")); rules.rules = []; writeFileSync(rulesPath, JSON.stringify(rules));
+    const cli = await import("node:child_process");
+    const result = cli.spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", ${JSON.stringify(new URL("../bin/agent-autoloop.ts", import.meta.url).pathname)}, "check"], { env: process.env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    runtime.createCard({ key: "local", kind: "ask", title: "local", text: "local", options: ["OK"] });
+    const after = await state();
+    const fresh = runtime.stateOf();
+    assert.equal(before.totals.queued, 1);
+    assert.equal(after.totals.queued, fresh.totals.queued);
+    assert.equal(after.totals.queued, 0);
+    app.close(); runtime.db.close();
+  `;
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=ExperimentalWarning",
+      "--input-type=module",
+      "-e",
+      `import assert from "node:assert/strict"; ${script}`,
+    ],
+    {
+      env: {
+        ...process.env,
+        AGENT_AUTOLOOP_HOME: `${process.env.AGENT_AUTOLOOP_HOME}/external-cli`,
+        AGENT_AUTOLOOP_RULES: `${process.env.AGENT_AUTOLOOP_HOME}/external-cli/rules.json`,
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(child.status, 0, child.stderr);
 });
 
 test("full /v1/state caches heavy aggregates across reads and invalidates on run/event changes", async () => {

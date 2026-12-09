@@ -170,6 +170,10 @@ export function makeHandler(commit = "dev") {
   };
   const unlisten = hub.onChange((type, facts) => {
     for (const fact of facts) {
+      if (fact.seq > knownSeq + 1) {
+        runsVer++;
+        eventsVer++;
+      }
       knownSeq = Math.max(knownSeq, fact.seq);
       if (fact.changes.some((change) => change.table === "runs")) runsVer++;
       if (fact.changes.some((change) => change.table === "events")) eventsVer++;
