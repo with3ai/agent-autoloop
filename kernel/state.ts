@@ -39,11 +39,34 @@ type Reads = {
   unrouted: () => Row[];
 };
 
+export type StateView = "cards";
+export type StateReads = Reads & {
+  counts?: (dayIso: string) => Row[];
+  spending?: (now: number, timezone: string) => { today: Spending; week: Spending };
+  sourceEvents?: (id: string) => number;
+};
+
 const sum = (counted: Row[], field: string): number => counted.reduce((total, row) => total + row[field], 0);
+
+export const countsOf = (all: Reads["all"], dayIso: string) => all<Row>(COUNTS, [dayIso]);
+
+export const sourceEventCount = (all: Reads["all"], id: string) =>
+  all<Row>("SELECT COUNT(*) AS n FROM events WHERE source = ?", [id])[0].n as number;
 
 export function spendingOf(all: Reads["all"], now: number, timezone: string) {
   const since = (time: number) => all<Spending>(SPENDING, [iso(time)])[0];
   return { today: since(dayStart(now, timezone)), week: since(now - WEEK) };
+}
+
+export function cardsStateOf(now: number, rules: Rules, { all, view }: Pick<Reads, "all" | "view">) {
+  const openCards = all<Row>("SELECT * FROM cards WHERE state = 'open' ORDER BY id DESC");
+  const recentCards = all<Row>("SELECT * FROM cards WHERE state <> 'open' ORDER BY id DESC LIMIT 20");
+  return {
+    now: iso(now),
+    timezone: rules.timezone,
+    cards: openCards.map((card) => view(card)),
+    recentCards: recentCards.map((card) => view(card)),
+  };
 }
 
 function tally(counted: Row[]) {
@@ -60,7 +83,8 @@ function tally(counted: Row[]) {
   };
 }
 
-export function stateOf(now: number, before: number | undefined, rules: Rules, { all, view, unrouted }: Reads) {
+export function stateOf(now: number, before: number | undefined, rules: Rules, reads: StateReads) {
+  const { all, view, unrouted } = reads;
   const seen = new Map(
     all<Row>("SELECT kind, name, seen_at FROM seen").map((row) => [`${row.kind}:${row.name}`, row.seen_at as string]),
   );
@@ -68,7 +92,8 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
     const seenAt = seen.get(who) ?? null;
     return { seenAt, online: seenAt !== null && now - Date.parse(seenAt) <= ONLINE };
   };
-  const counts = all<Row>(COUNTS, [iso(dayStart(now, rules.timezone))]);
+  const dayIso = iso(dayStart(now, rules.timezone));
+  const counts = reads.counts ? reads.counts(dayIso) : countsOf(all, dayIso);
   const openCards = all<Row>("SELECT * FROM cards WHERE state = 'open' ORDER BY id DESC");
   const recentCards = all<Row>("SELECT * FROM cards WHERE state <> 'open' ORDER BY id DESC LIMIT 20");
   const older = before ? "WHERE id < ?" : "";
@@ -83,12 +108,12 @@ export function stateOf(now: number, before: number | undefined, rules: Rules, {
   return {
     now: iso(now),
     timezone: rules.timezone,
-    spending: spendingOf(all, now, rules.timezone),
+    spending: reads.spending ? reads.spending(now, rules.timezone) : spendingOf(all, now, rules.timezone),
     totals: { ...tally(counts), attention: openCards.length },
     cards: openCards.map((card) => view(card)),
     recentCards: recentCards.map((card) => view(card)),
     sources: Object.entries(rules.sources).map(([id, { name }]) => {
-      const events = all<Row>("SELECT COUNT(*) AS n FROM events WHERE source = ?", [id])[0].n as number;
+      const events = reads.sourceEvents ? reads.sourceEvents(id) : sourceEventCount(all, id);
       return { id, name, events };
     }),
     lines: rules.rules.map((rule) => ({

@@ -2,14 +2,41 @@
 // rules file to watch, the log as a stream and the webhook plugins.
 import { watch } from "node:fs";
 import { dirname } from "node:path";
+import type { SQLInputValue } from "node:sqlite";
 import { RULES_FILE } from "./home.ts";
 import { loadPlugin } from "./plugins.ts";
 import * as hub from "./runtime.ts";
+import { dayStart } from "../kernel/cron.ts";
 import { AuthError, NotFound } from "../kernel/errors.ts";
+import { iso, statement, type Row } from "../kernel/evolve.ts";
 import { createHandler } from "../kernel/http.ts";
+import { configuration } from "../kernel/query.ts";
+import {
+  cardsStateOf,
+  countsOf,
+  sourceEventCount,
+  spendingOf,
+  stateOf,
+  type Spending,
+  type StateView,
+} from "../kernel/state.ts";
 
 /** Past this setTimeout fires at once. */
 const LONGEST_TIMER = 2147483647;
+const DEFAULT_SQLITE_CACHE_KB = 32_768;
+const MIN_SQLITE_CACHE_KB = 2_048;
+const MAX_SQLITE_CACHE_KB = 262_144;
+const SPENDING_BUCKET_MS = 10_000;
+
+function sqliteCacheKb() {
+  const raw = process.env.AGENT_AUTOLOOP_SQLITE_CACHE_KB;
+  if (!raw) return DEFAULT_SQLITE_CACHE_KB;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < MIN_SQLITE_CACHE_KB || parsed > MAX_SQLITE_CACHE_KB) {
+    return DEFAULT_SQLITE_CACHE_KB;
+  }
+  return parsed;
+}
 
 function logStream(after: number, signal: AbortSignal, key: string) {
   let cursor = after;
@@ -67,8 +94,61 @@ async function adaptWebhook(source: string, headers: Headers, body: string) {
 }
 
 export function makeHandler(commit = "dev") {
+  // Set SQLite page cache here (not in runtime.ts) so projection_meta.format stays unchanged on upgrade.
+  hub.db.exec(`PRAGMA cache_size = -${sqliteCacheKb()}`);
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
+  const allCached = <T>(sql: string, params: SQLInputValue[] = []) =>
+    statement(hub.db, sql)
+      .all(...params)
+      .map((row) => ({ ...row }) as T);
+  const hasCollection = (collection: "runs" | "events") =>
+    statement(hub.db, "SELECT 1 FROM projections WHERE collection=? LIMIT 1").get(collection) ? 1 : 0;
+  let knownSeq = hub.getView().seq;
+  let runsVer = 0;
+  let eventsVer = 0;
+  let countsCache: { key: string; value: Row[] } | null = null;
+  let spendingCache: { key: string; value: { today: Spending; week: Spending } } | null = null;
+  let sourceEventsCache: { key: string; counts: Map<string, number> } | null = null;
+  const readState = (now: number, before?: number, viewMode?: StateView) => {
+    const latest = hub.getView();
+    if (latest.seq !== knownSeq) {
+      knownSeq = latest.seq;
+      runsVer++;
+      eventsVer++;
+    }
+    const rules = configuration(latest);
+    if (viewMode === "cards") return cardsStateOf(now, rules, { all: allCached, view: hub.view });
+    const runsKey = `${runsVer}:${hasCollection("runs")}`;
+    const eventsKey = `${eventsVer}:${hasCollection("events")}`;
+    return stateOf(now, before, rules, {
+      all: allCached,
+      view: hub.view,
+      unrouted: hub.unrouted,
+      counts: (dayIso) => {
+        const key = `${runsKey}:${dayIso}`;
+        if (countsCache?.key === key) return countsCache.value;
+        const value = countsOf(allCached, dayIso);
+        countsCache = { key, value };
+        return value;
+      },
+      spending: (at, timezone) => {
+        const key = `${runsKey}:${iso(dayStart(at, timezone))}:${Math.floor(at / SPENDING_BUCKET_MS)}`;
+        if (spendingCache?.key === key) return spendingCache.value;
+        const value = spendingOf(allCached, at, timezone);
+        spendingCache = { key, value };
+        return value;
+      },
+      sourceEvents: (id) => {
+        if (sourceEventsCache?.key !== eventsKey) sourceEventsCache = { key: eventsKey, counts: new Map() };
+        const cached = sourceEventsCache.counts.get(id);
+        if (cached !== undefined) return cached;
+        const count = sourceEventCount(allCached, id);
+        sourceEventsCache.counts.set(id, count);
+        return count;
+      },
+    });
+  };
   const waiting = new Set<{ until: number; done: () => void }>();
   const wake = () => {
     for (const waiter of [...waiting]) waiter.done();
@@ -89,6 +169,11 @@ export function makeHandler(commit = "dev") {
     }, delay);
   };
   const unlisten = hub.onChange((type, facts) => {
+    for (const fact of facts) {
+      knownSeq = Math.max(knownSeq, fact.seq);
+      if (fact.changes.some((change) => change.table === "runs")) runsVer++;
+      if (fact.changes.some((change) => change.table === "events")) eventsVer++;
+    }
     // Being seen wakes nobody, unless it changed a card.
     const justSeen = type === "heartbeat" || type === "channelSeen";
     if (!justSeen || facts.some((fact) => fact.changes.some((change) => change.table === "cards"))) wake();
@@ -105,7 +190,7 @@ export function makeHandler(commit = "dev") {
     view: hub.getView,
     environment: hub.environment,
     dispatch: hub.execute,
-    state: hub.stateOf,
+    state: readState,
     why: hub.why,
     card: hub.cardByToken,
     wait(until, signal) {
