@@ -191,12 +191,11 @@ async function cardAction(call: Call, id: number, action: string) {
   const metadata =
     action === "delivered"
       ? {
-          chat_id: typeof given.chat_id === "string" ? given.chat_id : undefined,
-          message_id: typeof given.message_id === "string" ? given.message_id : undefined,
-          message_position:
-            Number.isSafeInteger(given.message_position) && given.message_position >= 0
-              ? given.message_position
-              : undefined,
+          ...(typeof given.chat_id === "string" ? { chat_id: given.chat_id } : {}),
+          ...(typeof given.message_id === "string" ? { message_id: given.message_id } : {}),
+          ...(Number.isSafeInteger(given.message_position) && given.message_position >= 0
+            ? { message_position: given.message_position }
+            : {}),
         }
       : undefined;
   act(call, action, channel, id, given.version, action === "delivered" ? ref : String(given.error ?? ""), metadata);

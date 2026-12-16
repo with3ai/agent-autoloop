@@ -277,6 +277,16 @@ test("a source can read only its event's card message receipt", async () => {
     ).status,
     200,
   );
+  assert.equal(
+    (
+      await call(`/v1/cards/${card.id}/delivered`, {
+        key: keys.chat,
+        body: { version: 2, ref: "om_receipt" },
+      })
+    ).status,
+    200,
+    "a patch or incomplete retry must not clear previously recorded receipt fields",
+  );
   assert.equal((await call(`/v1/events/${eventId}/deliveries`, { key: keys.ops })).status, 404);
   const receipt = await call(`/v1/events/${eventId}/deliveries`, { key: keys.app });
   assert.equal(receipt.status, 200);

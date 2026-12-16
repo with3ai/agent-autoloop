@@ -129,7 +129,8 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
           ["api", "GET", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`, "--as", "bot"],
           "",
         );
-        position = asPosition(result?.data?.message?.position ?? result?.data?.message?.message_position);
+        const message = result?.data?.items?.find((item: any) => item.message_id === messageId);
+        position = asPosition(message?.position ?? message?.message_position);
       } catch {
         // The message was sent; missing position only prevents constructing an AppLink.
       }

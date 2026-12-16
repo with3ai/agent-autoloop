@@ -589,11 +589,12 @@ const HANDLERS: Record<string, (draft: Draft, ...args: any[]) => unknown> = {
     }
     const delivery = draft.view.get("deliveries", `${id}:${channel}`) ?? NOT_DELIVERED;
     const sent = { version: Math.max(delivery.version, version), ref: delivery.ref ?? ref };
+    const receipt = Object.fromEntries(Object.entries(metadata).filter(([, value]) => value !== undefined));
     put(draft, "deliveries", `${id}:${channel}`, {
       card_id: id,
       channel,
       ...sent,
-      ...metadata,
+      ...receipt,
       ...NOT_TRYING,
       error: null,
     });
