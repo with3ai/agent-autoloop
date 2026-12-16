@@ -40,8 +40,12 @@ export function hubClient(url: string, key: string) {
     result: (run: number, token: string, body: unknown) => call("POST", `/v1/runs/${run}/result`, { token, body }),
     // The channel's door.
     nextCard: (wait: number) => call("GET", `/v1/cards/next?wait=${wait}`, { timeout: wait + 30 }),
-    delivered: (card: number, version: number, ref: string | null) =>
-      call("POST", `/v1/cards/${card}/delivered`, { body: { version, ref } }),
+    delivered: (
+      card: number,
+      version: number,
+      ref: string | null,
+      metadata?: { chat_id?: string; message_id?: string; message_position?: number },
+    ) => call("POST", `/v1/cards/${card}/delivered`, { body: { version, ref, ...metadata } }),
     failed: (card: number, version: number, error: string) =>
       call("POST", `/v1/cards/${card}/failed`, { body: { version, error } }),
     answer: (card: number, body: { choice?: number; text?: string; by?: string; ref?: string }) =>
