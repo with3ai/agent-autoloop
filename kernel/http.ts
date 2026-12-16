@@ -2,7 +2,7 @@
 import { cardPage, PAGE_HEADERS, wordsPage } from "./card-page.ts";
 import { whose, type Environment } from "./credentials.ts";
 import { AuthError, Conflict, InputError, NotFound } from "./errors.ts";
-import type { Row, View } from "./evolve.ts";
+import { rows, type Row, type View } from "./evolve.ts";
 import { agentsOf, cancels, cardView, configuration } from "./query.ts";
 import type { StateView } from "./state.ts";
 
@@ -188,7 +188,18 @@ async function cardAction(call: Call, id: number, action: string) {
   }
   if (!Number.isInteger(given?.version)) throw new InputError("要说明是哪个版本");
   const ref = typeof given.ref === "string" ? given.ref : null;
-  act(call, action, channel, id, given.version, action === "delivered" ? ref : String(given.error ?? ""));
+  const metadata =
+    action === "delivered"
+      ? {
+          chat_id: typeof given.chat_id === "string" ? given.chat_id : undefined,
+          message_id: typeof given.message_id === "string" ? given.message_id : undefined,
+          message_position:
+            Number.isSafeInteger(given.message_position) && given.message_position >= 0
+              ? given.message_position
+              : undefined,
+        }
+      : undefined;
+  act(call, action, channel, id, given.version, action === "delivered" ? ref : String(given.error ?? ""), metadata);
   return json({ ok: true });
 }
 
@@ -231,6 +242,26 @@ async function route(call: Call): Promise<Response> {
   if (link && ["GET", "POST"].includes(method)) return cardAtLink(call, link[1]);
   const hook = /^\/v1\/in\/([a-z][a-z0-9-]*)$/.exec(path);
   if (method === "POST" && hook) return webhook(call, hook[1]);
+  const eventDeliveries = /^\/v1\/events\/([1-9][0-9]*)\/deliveries$/.exec(path);
+  if (method === "GET" && eventDeliveries) {
+    const source = requireKey(call, "source");
+    const eventId = Number(eventDeliveries[1]);
+    const event = call.view.get("events", eventId);
+    if (!event || event.source !== source) throw new NotFound("没有这条事件");
+    const runs = rows(call.view, "run_events", { event_id: eventId }).map((link) => link.run_id);
+    const cards = runs.flatMap((runId) => rows(call.view, "cards", { run_id: runId }));
+    return json({
+      deliveries: cards.flatMap((card) =>
+        rows(call.view, "deliveries", { card_id: card.id }).map((delivery) => ({
+          card_id: card.id,
+          channel: delivery.channel,
+          chat_id: delivery.chat_id ?? null,
+          message_id: delivery.message_id ?? delivery.ref ?? null,
+          message_position: delivery.message_position ?? null,
+        })),
+      ),
+    });
+  }
   if (method === "POST" && path === "/v1/events") {
     return json(act(call, "ingest", requireKey(call, "source"), await readJson(request)));
   }

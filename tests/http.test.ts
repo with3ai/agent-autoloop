@@ -97,6 +97,15 @@ test("each door takes its own kind of key and no other", async () => {
   assert.equal(taken.status, 200);
   assert.deepEqual(taken.json.routed, ["意见"]);
   assert.equal(all<{ source: string }>("SELECT source FROM events")[0].source, "app", "the key says who it's from");
+  const eventId = taken.json.event;
+  assert.equal(
+    (await call(`/v1/events/${eventId}/deliveries`, { key: keys.ops })).status,
+    404,
+    "other sources cannot read this event's delivery",
+  );
+  const delivery = await call(`/v1/events/${eventId}/deliveries`, { key: keys.app });
+  assert.equal(delivery.status, 200);
+  assert.deepEqual(delivery.json, { deliveries: [] });
 });
 
 test("a bad body is refused", async () => {
@@ -232,6 +241,48 @@ test("a channel comes for cards, reports them, and passes on who answered; the l
     (await call("/v1/cards/99999/delivered", { key: keys.chat, body: { version: 1, ref: "x" } })).status,
     404,
   );
+});
+
+test("a source can read only its event's card message receipt", async () => {
+  const accepted = await call("/v1/events", { key: keys.app, body: note(9001) });
+  assert.equal(accepted.status, 200);
+  const eventId = accepted.json.event;
+  const targetRun = all<{ run_id: number }>("SELECT run_id FROM run_events WHERE event_id = ?", [eventId])[0]?.run_id;
+  assert.ok(targetRun, "the event must route to a worker");
+  let job: any;
+  for (;;) {
+    const next = (await call("/v1/work?claim=receipt-test&wait=0", { key: keys.w1 })).json.job;
+    assert.ok(next, "the event's run must be queued");
+    if (next.run === targetRun) {
+      job = next;
+      break;
+    }
+    await call(`/v1/runs/${next.run}/result`, {
+      key: next.token,
+      body: { outcome: "done", summary: "preceding test run" },
+    });
+  }
+  await call(`/v1/runs/${job.run}/result`, {
+    key: job.token,
+    body: { outcome: "done", ask: [{ title: "receipt", text: "choose", options: ["a", "b"] }] },
+  });
+  const card = all<{ id: number }>("SELECT id FROM cards WHERE run_id = ? ORDER BY id DESC LIMIT 1", [job.run])[0];
+  assert.ok(card);
+  assert.equal(
+    (
+      await call(`/v1/cards/${card.id}/delivered`, {
+        key: keys.chat,
+        body: { version: 1, ref: "om_receipt", chat_id: "oc_receipt", message_id: "om_receipt", message_position: 42 },
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await call(`/v1/events/${eventId}/deliveries`, { key: keys.ops })).status, 404);
+  const receipt = await call(`/v1/events/${eventId}/deliveries`, { key: keys.app });
+  assert.equal(receipt.status, 200);
+  assert.deepEqual(receipt.json.deliveries, [
+    { card_id: card.id, channel: "chat", chat_id: "oc_receipt", message_id: "om_receipt", message_position: 42 },
+  ]);
 });
 
 test("the owner's key reads everything, answers, resolves and stops; nothing else does, and there's no sign-in", async () => {

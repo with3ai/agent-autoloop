@@ -582,14 +582,21 @@ const HANDLERS: Record<string, (draft: Draft, ...args: any[]) => unknown> = {
   },
   answer,
   nextCard,
-  delivered(draft, channel, id, version, ref) {
+  delivered(draft, channel, id, version, ref, metadata = {}) {
     if (!draft.view.get("cards", id)) throw new NotFound("没有这张卡片");
     if (ref !== null && (typeof ref !== "string" || [...ref].length > DELIVERY_REF)) {
       throw new InputError(`消息编号最多 ${DELIVERY_REF} 字`);
     }
     const delivery = draft.view.get("deliveries", `${id}:${channel}`) ?? NOT_DELIVERED;
     const sent = { version: Math.max(delivery.version, version), ref: delivery.ref ?? ref };
-    put(draft, "deliveries", `${id}:${channel}`, { card_id: id, channel, ...sent, ...NOT_TRYING, error: null });
+    put(draft, "deliveries", `${id}:${channel}`, {
+      card_id: id,
+      channel,
+      ...sent,
+      ...metadata,
+      ...NOT_TRYING,
+      error: null,
+    });
   },
   failed(draft, channel, id, version, error) {
     const card = draft.view.get("cards", id);
