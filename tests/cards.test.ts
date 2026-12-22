@@ -72,6 +72,17 @@ test("different recipients with the same key each get an ask card", () => {
   assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
 });
 
+test("notice keeps its original key deduplication across recipients", () => {
+  clean();
+  ingest("app", note(92), at(0));
+  const job = claim("w1", at(0))!;
+  finish(job.run, job.token, { outcome: "done", notice: [
+    { title: "@甲 同一通知", text: "同一件事", key: "same-notice" },
+    { title: "@乙 同一通知", text: "同一件事", key: "same-notice" },
+  ] }, at(1));
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 1);
+});
+
 test("a duplicate ask does not short circuit a new ask in the same receipt", () => {
   clean();
   const first = { ...question, title: "@波总 要不要删旧表" };

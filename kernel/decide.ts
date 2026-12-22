@@ -231,7 +231,7 @@ function recipientOf(title: unknown) {
 function cardKey(run: Row, card: Row) {
   const recipient = recipientOf(card.title);
   const name = typeof card.key === "string" ? card.key : digest(`${card.title}\n${card.text}`).slice(0, 32);
-  return `thread:${run.rule}:${run.lane}:${recipient}:${name}`;
+  return `thread:${run.rule}:${run.lane}:${encodeURIComponent(recipient)}:${encodeURIComponent(name)}`;
 }
 
 function duplicateAsk(draft: Draft, run: Row, card: Row) {
@@ -240,9 +240,11 @@ function duplicateAsk(draft: Draft, run: Row, card: Row) {
   const key = cardKey(run, card);
   if (!recipient) return null;
   return rows(draft.view, "cards").find((old) => {
-    if (old.kind !== "ask" || recipientOf(old.title) !== recipient) return false;
+    if (old.kind !== "ask" || old.rule !== run.rule || recipientOf(old.title) !== recipient) return false;
     if (!["open", "decided", "done"].includes(old.state)) return false;
-    return subject ? old.lane === subject : old.key === key;
+    if (subject) return old.lane === subject;
+    const name = typeof card.key === "string" ? card.key : digest(`${card.title}\n${card.text}`).slice(0, 32);
+    return old.key === key || old.key === `thread:${run.rule}:${run.lane}:${name}`;
   }) ?? null;
 }
 
@@ -250,7 +252,8 @@ function cardFromReceipt(draft: Draft, run: Row, kind: string, card: Row) {
   const session = draft.view.get("runs", run.id)!.session;
   const quiet = kind === "notice" && ruleNamed(draft, run.rule)?.tell === "never";
   const origin = { source: sourceOf(draft.view, run.id), agent: run.agent, session, run: run.id };
-  const key = cardKey(run, card);
+  const name = card.key ?? digest(`${card.title}\n${card.text}`).slice(0, 32);
+  const key = kind === "ask" ? cardKey(run, card) : `thread:${run.rule}:${run.lane}:${name}`;
   if (kind === "ask" && duplicateAsk(draft, run, card)) return { duplicate: true };
   const created = createCard(draft, {
     ...card,
