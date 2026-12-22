@@ -114,10 +114,23 @@ function assignQueued(draft: Draft, run: Row) {
 const threadOf = (run: Row) => ({ rule: run.rule, lane: run.lane, grp: run.grp });
 const hopsOf = (draft: Draft, run: Row) => Math.max(0, ...eventsOf(draft.view, run.id).map((event) => event.hops ?? 0));
 
-function closeCard(draft: Draft, card: Row, result: string, by: string | null = null, note: string | null = null) {
+function closeCard(
+  draft: Draft,
+  card: Row,
+  result: string,
+  by: string | null = null,
+  note: string | null = null,
+  byName: string | null = null,
+) {
   const closed = { state: "closed", closed_at: draft.at, version: card.version + 1 };
   // A note says how a notice was handled, for looking back at later.
-  put(draft, "cards", card.id, { ...closed, result, by: by ?? card.by, ...(note ? { answer: note } : {}) });
+  put(draft, "cards", card.id, {
+    ...closed,
+    result,
+    by: by ?? card.by,
+    by_name: byName ?? card.by_name,
+    ...(note ? { answer: note } : {}),
+  });
 }
 
 function closeOpen(draft: Draft, matches: (key: string) => boolean, result: string) {
@@ -219,13 +232,14 @@ function duplicateAsk(draft: Draft, run: Row, card: Row) {
   const recipient = recipientOf(card.title);
   const subject = run.lane;
   const key = typeof card.key === "string" ? card.key : "";
+  const threadKey = `thread:${run.rule}:${run.lane}:${key}`;
   if (!recipient || (!subject && !key)) return null;
   return rows(draft.view, "cards").find((old) => {
     if (old.kind !== "ask") return false;
     const oldRecipient = old.matter_recipient || recipientOf(old.title);
     const oldSubject = old.matter_subject ?? old.lane ?? "";
     if (oldRecipient !== recipient || !["open", "decided", "done"].includes(old.state)) return false;
-    return (subject && oldSubject === subject) || (key && old.matter_key === key);
+    return (subject && oldSubject === subject) || (key && (old.matter_key === key || old.key === threadKey));
   }) ?? null;
 }
 
@@ -233,8 +247,9 @@ function suppressionNotice(draft: Draft, run: Row, card: Row, duplicate: Row) {
   const recipient = recipientOf(card.title);
   const subject = run.lane;
   const recent = rows(draft.view, "cards").some((old) =>
-    old.kind === "notice" && old.matter_recipient === recipient && old.matter_subject === subject &&
-    Date.parse(old.created_at) >= draft.now - 24 * 60 * MINUTE,
+    old.kind === "notice" && old.matter_recipient === recipient &&
+    ((subject && old.matter_subject === subject) || (!subject && keyOrEmpty(old) === keyOrEmpty(card))) &&
+    Date.parse(old.created_at) >= draft.now - 24 * 60 * MINUTE && Date.parse(old.created_at) <= draft.now,
   );
   if (recent) return false;
   const text = `已拦重复卡：收件人 ${recipient}，事项「${subject || card.key || "未标 subject"}」；已有 ask 卡 #${duplicate.id} 仍开着或已回答。`;
@@ -435,12 +450,16 @@ function applyReceipt(draft: Draft, run: Row, result: Result) {
     else rejected.push({ card: item.card, reason: "不在本轮核对范围" });
   }
   let blockedAsk = false;
-  for (const ask of result.ask ?? []) blockedAsk ||= Boolean(cardFromReceipt(draft, run, "ask", ask)?.duplicate);
+  for (const ask of result.ask ?? []) {
+    const outcome = cardFromReceipt(draft, run, "ask", ask);
+    blockedAsk ||= Boolean(outcome?.duplicate);
+  }
   for (const notice of result.notice ?? []) cardFromReceipt(draft, run, "notice", notice);
-  if (blockedAsk) put(draft, "runs", id, { summary: [summary, "已拦重复卡"].filter(Boolean).join("；") });
+  const finalSummary = blockedAsk ? [summary, "已拦重复卡"].filter(Boolean).join("；") : summary;
+  if (blockedAsk) put(draft, "runs", id, { summary: finalSummary });
   if (rule?.tell === "always" && result.outcome === "done") {
     const once = { fyi: true, once: true, ...threadOf(run), source: sourceOf(draft.view, id), run: id };
-    notify(draft, `run:${id}:done`, run.rule, summary, once);
+    notify(draft, `run:${id}:done`, run.rule, finalSummary, once);
   }
   for (const later of result.later ?? []) scheduleReview(draft, run, later);
   for (const event of result.events ?? []) {
@@ -500,7 +519,7 @@ function answer(draft: Draft, id: number, given: Row) {
     if (given.text !== undefined && typeof given.text !== "string") throw new InputError("处理说明要是文字");
     const note = given.text?.trim() || null;
     if (note !== null && [...note].length > ANSWER_TEXT) throw new InputError(`处理说明最多 ${ANSWER_TEXT} 字`);
-    closeCard(draft, card, "已处理", given.by ?? null, note);
+    closeCard(draft, card, "已处理", given.by ?? null, note, given.by_name ?? null);
     return { changed: true, state: "closed" };
   }
   if (given.text !== undefined && typeof given.text !== "string") throw new InputError("回答要是文字");

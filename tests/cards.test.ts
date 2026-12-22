@@ -63,6 +63,22 @@ test("the same question isn't asked twice while it's open, and can be asked agai
   assert.equal(all("SELECT id FROM cards").length, 3);
 });
 
+test("a duplicate ask does not short circuit a new ask in the same receipt", () => {
+  clean();
+  const first = { ...question, title: "@波总 要不要删旧表" };
+  ingest("app", note(90), at(0));
+  let job = claim("w1", at(0))!;
+  finish(job.run, job.token, { outcome: "done", ask: [first] }, at(1));
+  ingest("app", note(91), at(2));
+  job = claim("w1", at(2))!;
+  finish(job.run, job.token, {
+    outcome: "done",
+    ask: [first, { ...question, title: "@波总 要不要删新表", key: "drop-new-x" }],
+  }, at(3));
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 1);
+});
+
 test("receipts from a Claude meeting rule keep one ask per person and subject, then notify SS once", () => {
   clean();
   const ask = (key: string) => ({ title: "@波总 会后整理拍板", text: "请确认", options: ["要", "不要"], key });

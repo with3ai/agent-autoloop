@@ -99,7 +99,7 @@ export function jobOf(view: View, run: Row, env: Environment): Job {
         return { id, source, sourceName, type, subject, summary, detail, link, receivedAt, hops: hops ?? 0 };
       }),
       answers: answers.map(({ id: card, title, options, choice, answer: text, about, by, by_name: byName, decided_at: at }) => {
-        return { card, title, options: JSON.parse(options), choice, text, about, by, by_name: byName, at };
+        return { card, title, options: JSON.parse(options), choice, text, about, by, by_name: byName ?? null, at };
       }),
       timers: timers.filter((timer) => eventIds.includes(timer.event_id)).map(timerView),
       waiting: waiting.sort((a, b) => a.at.localeCompare(b.at)).map(timerView),

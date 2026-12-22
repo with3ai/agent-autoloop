@@ -834,11 +834,14 @@
         "by": {
           "type": ["string", "null"]
         },
+        "by_name": {
+          "type": ["string", "null"]
+        },
         "at": {
           "type": "string"
         }
       },
-      "required": ["card", "title", "options", "choice", "text", "about", "by", "at"],
+      "required": ["card", "title", "options", "choice", "text", "about", "by", "by_name", "at"],
       "additionalProperties": true
     },
     "context-timer": {
