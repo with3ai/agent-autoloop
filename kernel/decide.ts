@@ -221,9 +221,11 @@ function duplicateAsk(draft: Draft, run: Row, card: Row) {
   const key = typeof card.key === "string" ? card.key : "";
   if (!recipient || (!subject && !key)) return null;
   return rows(draft.view, "cards").find((old) => {
-    if (old.kind !== "ask" || old.matter_recipient !== recipient) return false;
-    if (!["open", "decided", "done"].includes(old.state)) return false;
-    return (subject && old.matter_subject === subject) || (key && old.matter_key === key);
+    if (old.kind !== "ask") return false;
+    const oldRecipient = old.matter_recipient || recipientOf(old.title);
+    const oldSubject = old.matter_subject ?? old.lane ?? "";
+    if (oldRecipient !== recipient || !["open", "decided", "done"].includes(old.state)) return false;
+    return (subject && oldSubject === subject) || (key && old.matter_key === key);
   }) ?? null;
 }
 
