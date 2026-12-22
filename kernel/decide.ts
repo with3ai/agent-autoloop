@@ -54,7 +54,7 @@ const DEFAULTS: Partial<Record<Table, Row>> = {
   },
   cards: {
     ...CARD_BASICS,
-    ...nulls("choice", "answer", "by", "result", "rule"),
+    ...nulls("choice", "answer", "by", "by_name", "result", "rule"),
     lane: "",
     ...nulls("grp", "source", "agent", "session", "run_id", "answer_event"),
     version: 1,
@@ -210,13 +210,77 @@ function heldRun(draft: Draft, id: number, token: string, states: string[]) {
   return run;
 }
 
+function recipientOf(title: unknown) {
+  const match = /^@([^@\s]+)/.exec(String(title ?? ""));
+  return match?.[1] ?? "";
+}
+
+function duplicateAsk(draft: Draft, run: Row, card: Row) {
+  const recipient = recipientOf(card.title);
+  const subject = run.lane;
+  const key = typeof card.key === "string" ? card.key : "";
+  if (!recipient || (!subject && !key)) return null;
+  return rows(draft.view, "cards").find((old) => {
+    if (old.kind !== "ask" || old.matter_recipient !== recipient) return false;
+    if (!["open", "decided", "done"].includes(old.state)) return false;
+    return (subject && old.matter_subject === subject) || (key && old.matter_key === key);
+  }) ?? null;
+}
+
+function suppressionNotice(draft: Draft, run: Row, card: Row, duplicate: Row) {
+  const recipient = recipientOf(card.title);
+  const subject = run.lane;
+  const recent = rows(draft.view, "cards").some((old) =>
+    old.kind === "notice" && old.matter_recipient === recipient && old.matter_subject === subject &&
+    Date.parse(old.created_at) >= draft.now - 24 * 60 * MINUTE,
+  );
+  if (recent) return false;
+  const text = `已拦重复卡：收件人 ${recipient}，事项「${subject || card.key || "未标 subject"}」；已有 ask 卡 #${duplicate.id} 仍开着或已回答。`;
+  createCard(draft, {
+    kind: "notice",
+    title: "@SS 重复卡拦截",
+    text,
+    key: `dedupe:${recipient}:${subject || card.key}`,
+    matter_recipient: recipient,
+    matter_subject: subject,
+    matter_key: keyOrEmpty(card),
+    fyi: false,
+    ...threadOf(run),
+    source: sourceOf(draft.view, run.id),
+    agent: run.agent,
+    session: draft.view.get("runs", run.id)!.session,
+    run: run.id,
+  });
+  return true;
+}
+
+function keyOrEmpty(card: Row) {
+  return typeof card.key === "string" ? card.key : "";
+}
+
 function cardFromReceipt(draft: Draft, run: Row, kind: string, card: Row) {
   const name = card.key ?? digest(`${card.title}\n${card.text}`).slice(0, 32);
   const session = draft.view.get("runs", run.id)!.session;
   const quiet = kind === "notice" && ruleNamed(draft, run.rule)?.tell === "never";
   const origin = { source: sourceOf(draft.view, run.id), agent: run.agent, session, run: run.id };
   const key = `thread:${run.rule}:${run.lane}:${name}`;
-  createCard(draft, { ...card, hops: hopsOf(draft, run), key, kind, quiet, ...threadOf(run), ...origin });
+  if (kind === "ask") {
+    const duplicate = duplicateAsk(draft, run, card);
+    if (duplicate) return { duplicate: true, notice: suppressionNotice(draft, run, card, duplicate) };
+  }
+  createCard(draft, {
+    ...card,
+    matter_recipient: recipientOf(card.title),
+    matter_subject: run.lane,
+    matter_key: keyOrEmpty(card),
+    hops: hopsOf(draft, run),
+    key,
+    kind,
+    quiet,
+    ...threadOf(run),
+    ...origin,
+  });
+  return { duplicate: false, notice: false };
 }
 
 /** Notices what has gone quiet: a worker that stopped coming, a run its worker stopped mentioning. */
@@ -368,8 +432,10 @@ function applyReceipt(draft: Draft, run: Row, result: Result) {
     if (card) closeCard(draft, card, item.reason.trim(), `第 ${id} 轮`);
     else rejected.push({ card: item.card, reason: "不在本轮核对范围" });
   }
-  for (const ask of result.ask ?? []) cardFromReceipt(draft, run, "ask", ask);
+  let blockedAsk = false;
+  for (const ask of result.ask ?? []) blockedAsk ||= Boolean(cardFromReceipt(draft, run, "ask", ask)?.duplicate);
   for (const notice of result.notice ?? []) cardFromReceipt(draft, run, "notice", notice);
+  if (blockedAsk) put(draft, "runs", id, { summary: [summary, "已拦重复卡"].filter(Boolean).join("；") });
   if (rule?.tell === "always" && result.outcome === "done") {
     const once = { fyi: true, once: true, ...threadOf(run), source: sourceOf(draft.view, id), run: id };
     notify(draft, `run:${id}:done`, run.rule, summary, once);
@@ -445,7 +511,16 @@ function answer(draft: Draft, id: number, given: Row) {
   const { lane: subject, title: summary, hops = 0 } = card;
   const event = { id: `card:${id}`, type: "card.answered", subject, summary, hops };
   const eventId = recordEvent(draft, card.source ?? SCHEDULE, event, rule ? [rule.name] : []);
-  const decision = { choice: given.choice ?? null, answer: text, by: given.by ?? null, decided_at: draft.at };
+  if (given.by_name !== undefined && (typeof given.by_name !== "string" || [...given.by_name].length > ANSWER_BY)) {
+    throw new InputError(`回答人姓名最多 ${ANSWER_BY} 字`);
+  }
+  const decision = {
+    choice: given.choice ?? null,
+    answer: text,
+    by: given.by ?? null,
+    by_name: given.by_name ?? null,
+    decided_at: draft.at,
+  };
   put(draft, "cards", id, { state: "decided", ...decision, answer_event: eventId, version: card.version + 1 });
   if (rule) enqueue(draft, rule, eventId, card.lane, card.agent === rule.to ? card.session : null);
   return { changed: true, state: "decided" };

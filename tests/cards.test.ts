@@ -63,11 +63,30 @@ test("the same question isn't asked twice while it's open, and can be asked agai
   assert.equal(all("SELECT id FROM cards").length, 3);
 });
 
+test("receipts from a Claude meeting rule keep one ask per person and subject, then notify SS once", () => {
+  clean();
+  const ask = (key: string) => ({ title: "@波总 会后整理拍板", text: "请确认", options: ["要", "不要"], key });
+  const runOne = (step: string, key: string, now: number) => {
+    ingest("app", note(77, step), now);
+    const job = claim("w1", now)!;
+    started(job.run, job.token, { session: `meeting-${step}`, link: `app://meeting-${step}` }, now);
+    finish(job.run, job.token, { outcome: "done", summary: "会后整理回执", ask: [ask(key)] }, now + 1);
+  };
+  runOne("one", "meeting-key-1", at(0));
+  runOne("two", "meeting-key-2", at(1));
+  runOne("three", "meeting-key-3", at(2));
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 1);
+  const notices = all<any>("SELECT * FROM cards WHERE kind = 'notice' AND title LIKE '@SS%'");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /已拦重复卡/);
+  assert.equal(all<any>("SELECT id FROM runs WHERE summary LIKE '%已拦重复卡%'").length, 2);
+});
+
 test("an answer wakes the thread that asked, in its session, with what it left for itself; the card then shows what was done", () => {
   clean();
   const { id } = asked(1);
   assert.equal(claim("w1", at(1)), null, "asking ended the run; nothing runs while it waits");
-  assert.equal(answer(id, { choice: 1, by: "me" }, at(2)).changed, true);
+  assert.equal(answer(id, { choice: 1, by: "ou_bbaa998bf5f5ddfcf5035961a700e863", by_name: "波总" }, at(2)).changed, true);
   assert.equal(card(id).state, "decided");
   const job = claim("w1", at(2))!;
   assert.equal(job.rule.name, "意见");
@@ -77,8 +96,8 @@ test("an answer wakes the thread that asked, in its session, with what it left f
     [["card.answered", "#1"]],
   );
   assert.deepEqual(
-    job.context.answers.map((a) => [a.card, a.title, a.options[a.choice!], a.about, a.by]),
-    [[id, "要不要删旧表", "留着", "表名 old_x，删之前先备份", "me"]],
+    job.context.answers.map((a) => [a.card, a.title, a.options[a.choice!], a.about, a.by, a.by_name]),
+    [[id, "要不要删旧表", "留着", "表名 old_x，删之前先备份", "ou_bbaa998bf5f5ddfcf5035961a700e863", "波总"]],
   );
   const before = card(id).version;
   finish(job.run, job.token, { outcome: "done", summary: "留着，已记下" }, at(3));

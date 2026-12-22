@@ -37,6 +37,7 @@ export type Job = {
       text: string | null;
       about: string;
       by: string | null;
+      by_name: string | null;
       at: string;
     }[];
     timers: { key: string; about: string; at: string }[];
