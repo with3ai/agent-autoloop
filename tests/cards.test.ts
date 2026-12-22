@@ -63,6 +63,15 @@ test("the same question isn't asked twice while it's open, and can be asked agai
   assert.equal(all("SELECT id FROM cards").length, 3);
 });
 
+test("different recipients with the same key each get an ask card", () => {
+  clean();
+  const ask = (who: string) => ({ ...question, title: `@${who} 要不要审批`, key: "same-key" });
+  ingest("app", note(89), at(0));
+  let job = claim("w1", at(0))!;
+  finish(job.run, job.token, { outcome: "done", ask: [ask("甲"), ask("乙")] }, at(1));
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
+});
+
 test("a duplicate ask does not short circuit a new ask in the same receipt", () => {
   clean();
   const first = { ...question, title: "@波总 要不要删旧表" };
@@ -76,7 +85,7 @@ test("a duplicate ask does not short circuit a new ask in the same receipt", () 
     ask: [first, { ...question, title: "@波总 要不要删新表", key: "drop-new-x" }],
   }, at(3));
   assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
-  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 1);
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 0);
 });
 
 test("receipts from a Claude meeting rule keep one ask per person and subject, then notify SS once", () => {
@@ -92,9 +101,7 @@ test("receipts from a Claude meeting rule keep one ask per person and subject, t
   runOne("two", "meeting-key-2", at(1));
   runOne("three", "meeting-key-3", at(2));
   assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 1);
-  const notices = all<any>("SELECT * FROM cards WHERE kind = 'notice' AND title LIKE '@SS%'");
-  assert.equal(notices.length, 1);
-  assert.match(notices[0].text, /已拦重复卡/);
+  assert.equal(all<any>("SELECT * FROM cards WHERE kind = 'notice' AND title LIKE '@SS%'").length, 0);
   assert.equal(all<any>("SELECT id FROM runs WHERE summary LIKE '%已拦重复卡%'").length, 2);
 });
 

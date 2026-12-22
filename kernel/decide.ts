@@ -228,68 +228,32 @@ function recipientOf(title: unknown) {
   return match?.[1] ?? "";
 }
 
+function cardKey(run: Row, card: Row) {
+  const recipient = recipientOf(card.title);
+  const name = typeof card.key === "string" ? card.key : digest(`${card.title}\n${card.text}`).slice(0, 32);
+  return `thread:${run.rule}:${run.lane}:${recipient}:${name}`;
+}
+
 function duplicateAsk(draft: Draft, run: Row, card: Row) {
   const recipient = recipientOf(card.title);
   const subject = run.lane;
-  const key = typeof card.key === "string" ? card.key : "";
-  const threadKey = `thread:${run.rule}:${run.lane}:${key}`;
-  if (!recipient || (!subject && !key)) return null;
+  const key = cardKey(run, card);
+  if (!recipient) return null;
   return rows(draft.view, "cards").find((old) => {
-    if (old.kind !== "ask") return false;
-    const oldRecipient = old.matter_recipient || recipientOf(old.title);
-    const oldSubject = old.matter_subject ?? old.lane ?? "";
-    if (oldRecipient !== recipient || !["open", "decided", "done"].includes(old.state)) return false;
-    return (subject && oldSubject === subject) || (key && (old.matter_key === key || old.key === threadKey));
+    if (old.kind !== "ask" || recipientOf(old.title) !== recipient) return false;
+    if (!["open", "decided", "done"].includes(old.state)) return false;
+    return subject ? old.lane === subject : old.key === key;
   }) ?? null;
 }
 
-function suppressionNotice(draft: Draft, run: Row, card: Row, duplicate: Row) {
-  const recipient = recipientOf(card.title);
-  const subject = run.lane;
-  const recent = rows(draft.view, "cards").some((old) =>
-    old.kind === "notice" && old.matter_recipient === recipient &&
-    ((subject && old.matter_subject === subject) || (!subject && keyOrEmpty(old) === keyOrEmpty(card))) &&
-    Date.parse(old.created_at) >= draft.now - 24 * 60 * MINUTE && Date.parse(old.created_at) <= draft.now,
-  );
-  if (recent) return false;
-  const text = `已拦重复卡：收件人 ${recipient}，事项「${subject || card.key || "未标 subject"}」；已有 ask 卡 #${duplicate.id} 仍开着或已回答。`;
-  createCard(draft, {
-    kind: "notice",
-    title: "@SS 重复卡拦截",
-    text,
-    key: `dedupe:${recipient}:${subject || card.key}`,
-    matter_recipient: recipient,
-    matter_subject: subject,
-    matter_key: keyOrEmpty(card),
-    fyi: false,
-    ...threadOf(run),
-    source: sourceOf(draft.view, run.id),
-    agent: run.agent,
-    session: draft.view.get("runs", run.id)!.session,
-    run: run.id,
-  });
-  return true;
-}
-
-function keyOrEmpty(card: Row) {
-  return typeof card.key === "string" ? card.key : "";
-}
-
 function cardFromReceipt(draft: Draft, run: Row, kind: string, card: Row) {
-  const name = card.key ?? digest(`${card.title}\n${card.text}`).slice(0, 32);
   const session = draft.view.get("runs", run.id)!.session;
   const quiet = kind === "notice" && ruleNamed(draft, run.rule)?.tell === "never";
   const origin = { source: sourceOf(draft.view, run.id), agent: run.agent, session, run: run.id };
-  const key = `thread:${run.rule}:${run.lane}:${name}`;
-  if (kind === "ask") {
-    const duplicate = duplicateAsk(draft, run, card);
-    if (duplicate) return { duplicate: true, notice: suppressionNotice(draft, run, card, duplicate) };
-  }
-  createCard(draft, {
+  const key = cardKey(run, card);
+  if (kind === "ask" && duplicateAsk(draft, run, card)) return { duplicate: true };
+  const created = createCard(draft, {
     ...card,
-    matter_recipient: recipientOf(card.title),
-    matter_subject: run.lane,
-    matter_key: keyOrEmpty(card),
     hops: hopsOf(draft, run),
     key,
     kind,
@@ -297,7 +261,7 @@ function cardFromReceipt(draft: Draft, run: Row, kind: string, card: Row) {
     ...threadOf(run),
     ...origin,
   });
-  return { duplicate: false, notice: false };
+  return { duplicate: created.duplicate };
 }
 
 /** Notices what has gone quiet: a worker that stopped coming, a run its worker stopped mentioning. */
@@ -515,6 +479,9 @@ function answer(draft: Draft, id: number, given: Row) {
   if (given.ref !== undefined && (typeof given.ref !== "string" || [...given.ref].length > ANSWER_REF)) {
     throw new InputError(`消息编号最多 ${ANSWER_REF} 字`);
   }
+  if (given.by_name !== undefined && (typeof given.by_name !== "string" || [...given.by_name].length > ANSWER_BY)) {
+    throw new InputError(`回答人姓名最多 ${ANSWER_BY} 字`);
+  }
   if (card.kind === "notice") {
     if (given.text !== undefined && typeof given.text !== "string") throw new InputError("处理说明要是文字");
     const note = given.text?.trim() || null;
@@ -532,9 +499,6 @@ function answer(draft: Draft, id: number, given: Row) {
   const { lane: subject, title: summary, hops = 0 } = card;
   const event = { id: `card:${id}`, type: "card.answered", subject, summary, hops };
   const eventId = recordEvent(draft, card.source ?? SCHEDULE, event, rule ? [rule.name] : []);
-  if (given.by_name !== undefined && (typeof given.by_name !== "string" || [...given.by_name].length > ANSWER_BY)) {
-    throw new InputError(`回答人姓名最多 ${ANSWER_BY} 字`);
-  }
   const decision = {
     choice: given.choice ?? null,
     answer: text,
