@@ -522,6 +522,12 @@
               "items": {
                 "$ref": "#/$defs/context-decided"
               }
+            },
+            "card_history": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/context-card-history"
+              }
             }
           },
           "required": ["events", "answers", "timers", "waiting", "open", "decided"],
@@ -834,11 +840,14 @@
         "by": {
           "type": ["string", "null"]
         },
+        "by_name": {
+          "type": ["string", "null"]
+        },
         "at": {
           "type": "string"
         }
       },
-      "required": ["card", "title", "options", "choice", "text", "about", "by", "at"],
+      "required": ["card", "title", "options", "choice", "text", "about", "by", "by_name", "at"],
       "additionalProperties": true
     },
     "context-timer": {
@@ -895,6 +904,19 @@
         }
       },
       "required": ["card", "title", "choice", "at"],
+      "additionalProperties": true
+    },
+    "context-card-history": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "kind": { "const": "ask" },
+        "subject": { "type": ["string", "null"] },
+        "key": { "type": "string" },
+        "state": { "enum": ["decided", "done"] },
+        "at": { "type": "string" }
+      },
+      "required": ["title", "kind", "subject", "key", "state", "at"],
       "additionalProperties": true
     }
   }

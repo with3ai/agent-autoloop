@@ -63,11 +63,104 @@ test("the same question isn't asked twice while it's open, and can be asked agai
   assert.equal(all("SELECT id FROM cards").length, 3);
 });
 
+test("a later run carries bounded history of completed asks only from the same rule and lane", () => {
+  clean();
+  const first = asked(1);
+  answer(first.id, { choice: 0, by: "me" }, at(1));
+  let job = claim("w1", at(1))!;
+  finish(job.run, job.token, { outcome: "done", summary: "已答完" }, at(2));
+  const other = asked(2, at(3));
+  answer(other.id, { choice: 1, by: "me" }, at(4));
+  job = claim("w1", at(4))!;
+  finish(job.run, job.token, { outcome: "done", summary: "另一件活已答完" }, at(5));
+  ingest("app", note(1, "followup"), at(6));
+  job = claim("w1", at(6))!;
+  assert.deepEqual(job.context.card_history, [
+    {
+      title: "要不要删旧表",
+      kind: "ask",
+      subject: "#1",
+      key: "thread:意见:#1::drop-old-x",
+      state: "done",
+      at: new Date(at(1)).toISOString(),
+    },
+  ]);
+});
+
+test("different recipients with the same key each get an ask card", () => {
+  clean();
+  const ask = (who: string) => ({ ...question, title: `@${who} 要不要审批`, key: "same-key" });
+  ingest("app", note(89), at(0));
+  let job = claim("w1", at(0))!;
+  finish(job.run, job.token, { outcome: "done", ask: [ask("甲"), ask("乙")] }, at(1));
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
+});
+
+test("notice keeps its original key deduplication across recipients", () => {
+  clean();
+  ingest("app", note(92), at(0));
+  const job = claim("w1", at(0))!;
+  finish(
+    job.run,
+    job.token,
+    {
+      outcome: "done",
+      notice: [
+        { title: "@甲 同一通知", text: "同一件事", key: "same-notice" },
+        { title: "@乙 同一通知", text: "同一件事", key: "same-notice" },
+      ],
+    },
+    at(1),
+  );
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 1);
+});
+
+test("a duplicate ask does not short circuit a new ask in the same receipt", () => {
+  clean();
+  const first = { ...question, title: "@波总 要不要删旧表" };
+  ingest("app", note(90), at(0));
+  let job = claim("w1", at(0))!;
+  finish(job.run, job.token, { outcome: "done", ask: [first] }, at(1));
+  ingest("app", note(91), at(2));
+  job = claim("w1", at(2))!;
+  finish(
+    job.run,
+    job.token,
+    {
+      outcome: "done",
+      ask: [first, { ...question, title: "@波总 要不要删新表", key: "drop-new-x" }],
+    },
+    at(3),
+  );
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 0);
+});
+
+test("receipts from a Claude meeting rule keep one ask per person and subject, then notify SS once", () => {
+  clean();
+  const ask = (key: string) => ({ title: "@波总 会后整理拍板", text: "请确认", options: ["要", "不要"], key });
+  const runOne = (step: string, key: string, now: number) => {
+    ingest("app", note(77, step), now);
+    const job = claim("w1", now)!;
+    started(job.run, job.token, { session: `meeting-${step}`, link: `app://meeting-${step}` }, now);
+    finish(job.run, job.token, { outcome: "done", summary: "会后整理回执", ask: [ask(key)] }, now + 1);
+  };
+  runOne("one", "meeting-key-1", at(0));
+  runOne("two", "meeting-key-2", at(1));
+  runOne("three", "meeting-key-3", at(2));
+  assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 1);
+  assert.equal(all<any>("SELECT * FROM cards WHERE kind = 'notice' AND title LIKE '@SS%'").length, 0);
+  assert.equal(all<any>("SELECT id FROM runs WHERE summary LIKE '%已拦重复卡%'").length, 2);
+});
+
 test("an answer wakes the thread that asked, in its session, with what it left for itself; the card then shows what was done", () => {
   clean();
   const { id } = asked(1);
   assert.equal(claim("w1", at(1)), null, "asking ended the run; nothing runs while it waits");
-  assert.equal(answer(id, { choice: 1, by: "me" }, at(2)).changed, true);
+  assert.equal(
+    answer(id, { choice: 1, by: "ou_bbaa998bf5f5ddfcf5035961a700e863", by_name: "波总" }, at(2)).changed,
+    true,
+  );
   assert.equal(card(id).state, "decided");
   const job = claim("w1", at(2))!;
   assert.equal(job.rule.name, "意见");
@@ -77,8 +170,8 @@ test("an answer wakes the thread that asked, in its session, with what it left f
     [["card.answered", "#1"]],
   );
   assert.deepEqual(
-    job.context.answers.map((a) => [a.card, a.title, a.options[a.choice!], a.about, a.by]),
-    [[id, "要不要删旧表", "留着", "表名 old_x，删之前先备份", "me"]],
+    job.context.answers.map((a) => [a.card, a.title, a.options[a.choice!], a.about, a.by, a.by_name]),
+    [[id, "要不要删旧表", "留着", "表名 old_x，删之前先备份", "ou_bbaa998bf5f5ddfcf5035961a700e863", "波总"]],
   );
   const before = card(id).version;
   finish(job.run, job.token, { outcome: "done", summary: "留着，已记下" }, at(3));

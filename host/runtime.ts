@@ -186,7 +186,7 @@ export const createCard = (spec: Row, now = Date.now()) => execute("createCard",
 type CardAck = { card: number; duplicate: boolean };
 export const tell = (key: string, title: string, text: string, now = Date.now()): CardAck =>
   execute("tell", [key, title, text], now);
-export type Answer = { choice?: number; text?: string; by?: string; channel?: string; ref?: string };
+export type Answer = { choice?: number; text?: string; by?: string; by_name?: string; channel?: string; ref?: string };
 export const answer = (id: number, given: Answer, now = Date.now()): { changed: boolean; state: string } =>
   execute("answer", [id, given], now);
 export const resolve = (id: number, reason: string, by: string, now = Date.now()): boolean =>

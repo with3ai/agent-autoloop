@@ -183,7 +183,9 @@ async function cardAction(call: Call, id: number, action: string) {
     return json({ changed: act(call, "resolve", id, reason.trim(), "本人") });
   }
   if (action === "answer") {
-    const who = channel ? { by: given?.by, ref: given?.ref, channel } : { by: "本人" };
+    const who = channel
+      ? { by: given?.by, by_name: given?.by_name, ref: given?.ref, channel }
+      : { by: "本人", by_name: given?.by_name };
     return json(act(call, "answer", id, { choice: given?.choice, text: given?.text, ...who }));
   }
   if (!Number.isInteger(given?.version)) throw new InputError("要说明是哪个版本");

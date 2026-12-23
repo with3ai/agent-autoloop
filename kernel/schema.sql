@@ -61,6 +61,7 @@ CREATE TABLE cards (
   choice INTEGER,
   answer TEXT,
   by TEXT,
+  by_name TEXT,
   result TEXT,
   rule TEXT,
   lane TEXT NOT NULL DEFAULT '',

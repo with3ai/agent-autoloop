@@ -46,7 +46,7 @@ export function openInScope(view: View, run: Row) {
 }
 
 export function cardView(card: Row, env: Environment, ref: string | null = null, links = false) {
-  const { id, version, kind, state, title, text, recommend, choice, answer, by, result } = card;
+  const { id, version, kind, state, title, text, recommend, choice, answer, by, by_name: byName, result } = card;
   const options: string[] = kind === "ask" ? JSON.parse(card.options) : state === "open" ? ["已处理"] : [];
   const link = links ? `${env.publicUrl.replace(/\/$/, "")}/c/${credential(env, "card", id, card.created_at)}` : null;
   const when = { createdAt: card.created_at, decidedAt: card.decided_at, closedAt: card.closed_at };
@@ -63,6 +63,7 @@ export function cardView(card: Row, env: Environment, ref: string | null = null,
     choice,
     answer,
     by,
+    byName,
     result,
     link,
     rule: card.rule,
@@ -83,6 +84,10 @@ export function jobOf(view: View, run: Row, env: Environment): Job {
     .flatMap((state) => rows(view, "cards", { ...thread, state }, 20, true))
     .sort((a, b) => b.id - a.id)
     .slice(0, 20);
+  const cardHistory = ["decided", "done"]
+    .flatMap((state) => rows(view, "cards", { ...thread, kind: "ask", state }, 20, true))
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 20);
   const timerView = (timer: Row) => ({ key: timer.key, about: timer.about, at: timer.at });
   return {
     run: run.id,
@@ -97,9 +102,11 @@ export function jobOf(view: View, run: Row, env: Environment): Job {
         const sourceName = rules.sources[source]?.name ?? source;
         return { id, source, sourceName, type, subject, summary, detail, link, receivedAt, hops: hops ?? 0 };
       }),
-      answers: answers.map(({ id: card, title, options, choice, answer: text, about, by, decided_at: at }) => {
-        return { card, title, options: JSON.parse(options), choice, text, about, by, at };
-      }),
+      answers: answers.map(
+        ({ id: card, title, options, choice, answer: text, about, by, by_name: byName, decided_at: at }) => {
+          return { card, title, options: JSON.parse(options), choice, text, about, by, by_name: byName ?? null, at };
+        },
+      ),
       timers: timers.filter((timer) => eventIds.includes(timer.event_id)).map(timerView),
       waiting: waiting.sort((a, b) => a.at.localeCompare(b.at)).map(timerView),
       open: openInScope(view, run).map(({ id, title, text, created_at }) => ({
@@ -113,6 +120,14 @@ export function jobOf(view: View, run: Row, env: Environment): Job {
         .map(({ id, title, choice, answer, options, decided_at }) => {
           return { card: id, title, choice: choice === null ? answer : JSON.parse(options)[choice], at: decided_at };
         }),
+      card_history: cardHistory.map(({ title, kind, lane: subject, key, state, decided_at, created_at }) => ({
+        title,
+        kind,
+        subject,
+        key,
+        state,
+        at: decided_at ?? created_at,
+      })),
     },
   };
 }
