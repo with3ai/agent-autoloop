@@ -523,6 +523,10 @@
                 "$ref": "#/$defs/context-decided"
               }
             },
+            "asked_recipients": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
             "card_history": {
               "type": "array",
               "items": {

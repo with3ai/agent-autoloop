@@ -44,6 +44,7 @@ export type Job = {
     waiting: { key: string; about: string; at: string }[];
     open: { card: number; title: string; text: string; at: string }[];
     decided: { card: number; title: string; choice: string | null; at: string }[];
+    asked_recipients?: string[];
     card_history?: {
       title: string;
       kind: "ask";
