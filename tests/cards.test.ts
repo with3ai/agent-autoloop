@@ -85,6 +85,33 @@ test("a later run carries bounded history of completed asks only from the same r
       at: new Date(at(1)).toISOString(),
     },
   ]);
+  assert.deepEqual(job.context.asked_recipients, []);
+});
+
+test("asked_recipients lists every ask recipient for a lane without card contents", () => {
+  clean();
+  const recipients = Array.from({ length: 21 }, (_, i) => `收件人${String(i + 1).padStart(2, "0")}`);
+  let now = at(0);
+  for (const recipient of recipients) {
+    ingest("app", { id: `ask:${recipient}`, type: "feedback.new", subject: "#shared" }, now);
+    const job = claim("w1", now)!;
+    finish(
+      job.run,
+      job.token,
+      {
+        outcome: "done",
+        ask: [{ ...question, title: `@${recipient} 问题`, key: recipient }],
+      },
+      now + 1,
+    );
+    now += 2;
+  }
+  ingest("app", { id: "followup:shared", type: "feedback.followup", subject: "#shared" }, now);
+  const job = claim("w1", now)!;
+  assert.equal(job.context.card_history?.length ?? 0, 0, "open asks are not included in completed card history");
+  assert.deepEqual(job.context.asked_recipients, recipients);
+  assert.equal(job.context.asked_recipients.length, 21);
+  assert.equal(typeof job.context.asked_recipients[0], "string");
 });
 
 test("different recipients with the same key each get an ask card", () => {
