@@ -84,6 +84,10 @@ export function jobOf(view: View, run: Row, env: Environment): Job {
     .flatMap((state) => rows(view, "cards", { ...thread, state }, 20, true))
     .sort((a, b) => b.id - a.id)
     .slice(0, 20);
+  const cardHistory = ["decided", "done"]
+    .flatMap((state) => rows(view, "cards", { ...thread, kind: "ask", state }, 20, true))
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 20);
   const timerView = (timer: Row) => ({ key: timer.key, about: timer.about, at: timer.at });
   return {
     run: run.id,
@@ -116,6 +120,14 @@ export function jobOf(view: View, run: Row, env: Environment): Job {
         .map(({ id, title, choice, answer, options, decided_at }) => {
           return { card: id, title, choice: choice === null ? answer : JSON.parse(options)[choice], at: decided_at };
         }),
+      card_history: cardHistory.map(({ title, kind, lane: subject, key, state, decided_at, created_at }) => ({
+        title,
+        kind,
+        subject,
+        key,
+        state,
+        at: decided_at ?? created_at,
+      })),
     },
   };
 }

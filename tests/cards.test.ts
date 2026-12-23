@@ -63,6 +63,30 @@ test("the same question isn't asked twice while it's open, and can be asked agai
   assert.equal(all("SELECT id FROM cards").length, 3);
 });
 
+test("a later run carries bounded history of completed asks only from the same rule and lane", () => {
+  clean();
+  const first = asked(1);
+  answer(first.id, { choice: 0, by: "me" }, at(1));
+  let job = claim("w1", at(1))!;
+  finish(job.run, job.token, { outcome: "done", summary: "已答完" }, at(2));
+  const other = asked(2, at(3));
+  answer(other.id, { choice: 1, by: "me" }, at(4));
+  job = claim("w1", at(4))!;
+  finish(job.run, job.token, { outcome: "done", summary: "另一件活已答完" }, at(5));
+  ingest("app", note(1, "followup"), at(6));
+  job = claim("w1", at(6))!;
+  assert.deepEqual(job.context.card_history, [
+    {
+      title: "要不要删旧表",
+      kind: "ask",
+      subject: "#1",
+      key: "thread:意见:#1::drop-old-x",
+      state: "done",
+      at: new Date(at(1)).toISOString(),
+    },
+  ]);
+});
+
 test("different recipients with the same key each get an ask card", () => {
   clean();
   const ask = (who: string) => ({ ...question, title: `@${who} 要不要审批`, key: "same-key" });
