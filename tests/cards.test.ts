@@ -76,10 +76,18 @@ test("notice keeps its original key deduplication across recipients", () => {
   clean();
   ingest("app", note(92), at(0));
   const job = claim("w1", at(0))!;
-  finish(job.run, job.token, { outcome: "done", notice: [
-    { title: "@甲 同一通知", text: "同一件事", key: "same-notice" },
-    { title: "@乙 同一通知", text: "同一件事", key: "same-notice" },
-  ] }, at(1));
+  finish(
+    job.run,
+    job.token,
+    {
+      outcome: "done",
+      notice: [
+        { title: "@甲 同一通知", text: "同一件事", key: "same-notice" },
+        { title: "@乙 同一通知", text: "同一件事", key: "same-notice" },
+      ],
+    },
+    at(1),
+  );
   assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 1);
 });
 
@@ -91,10 +99,15 @@ test("a duplicate ask does not short circuit a new ask in the same receipt", () 
   finish(job.run, job.token, { outcome: "done", ask: [first] }, at(1));
   ingest("app", note(91), at(2));
   job = claim("w1", at(2))!;
-  finish(job.run, job.token, {
-    outcome: "done",
-    ask: [first, { ...question, title: "@波总 要不要删新表", key: "drop-new-x" }],
-  }, at(3));
+  finish(
+    job.run,
+    job.token,
+    {
+      outcome: "done",
+      ask: [first, { ...question, title: "@波总 要不要删新表", key: "drop-new-x" }],
+    },
+    at(3),
+  );
   assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'ask'").length, 2);
   assert.equal(all<any>("SELECT id FROM cards WHERE kind = 'notice'").length, 0);
 });
@@ -120,7 +133,10 @@ test("an answer wakes the thread that asked, in its session, with what it left f
   clean();
   const { id } = asked(1);
   assert.equal(claim("w1", at(1)), null, "asking ended the run; nothing runs while it waits");
-  assert.equal(answer(id, { choice: 1, by: "ou_bbaa998bf5f5ddfcf5035961a700e863", by_name: "波总" }, at(2)).changed, true);
+  assert.equal(
+    answer(id, { choice: 1, by: "ou_bbaa998bf5f5ddfcf5035961a700e863", by_name: "波总" }, at(2)).changed,
+    true,
+  );
   assert.equal(card(id).state, "decided");
   const job = claim("w1", at(2))!;
   assert.equal(job.rule.name, "意见");

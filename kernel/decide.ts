@@ -239,13 +239,15 @@ function duplicateAsk(draft: Draft, run: Row, card: Row) {
   const subject = run.lane;
   const key = cardKey(run, card);
   if (!recipient) return null;
-  return rows(draft.view, "cards").find((old) => {
-    if (old.kind !== "ask" || old.rule !== run.rule || recipientOf(old.title) !== recipient) return false;
-    if (!["open", "decided", "done"].includes(old.state)) return false;
-    if (subject) return old.lane === subject;
-    const name = typeof card.key === "string" ? card.key : digest(`${card.title}\n${card.text}`).slice(0, 32);
-    return old.key === key || old.key === `thread:${run.rule}:${run.lane}:${name}`;
-  }) ?? null;
+  return (
+    rows(draft.view, "cards").find((old) => {
+      if (old.kind !== "ask" || old.rule !== run.rule || recipientOf(old.title) !== recipient) return false;
+      if (!["open", "decided", "done"].includes(old.state)) return false;
+      if (subject) return old.lane === subject;
+      const name = typeof card.key === "string" ? card.key : digest(`${card.title}\n${card.text}`).slice(0, 32);
+      return old.key === key || old.key === `thread:${run.rule}:${run.lane}:${name}`;
+    }) ?? null
+  );
 }
 
 function cardFromReceipt(draft: Draft, run: Row, kind: string, card: Row) {
