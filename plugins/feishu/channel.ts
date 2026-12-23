@@ -115,8 +115,31 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
     const target = ["--user-id", owner, "--as", "bot", "--msg-type", "interactive"];
     // The key is the card alone, not its version: a report that got lost must not make a second message.
     const once = ["--idempotency-key", `agent-autoloop-card-${cardId}`];
-    return (await lark(["im", "+messages-send", ...target, ...once, "--content", "-"], content)).data
-      .message_id as string;
+    const sent = (await lark(["im", "+messages-send", ...target, ...once, "--content", "-"], content)).data;
+    const messageId = typeof sent?.message_id === "string" ? sent.message_id : "";
+    const asPosition = (value: unknown) => {
+      const number =
+        typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+      return Number.isSafeInteger(number) && number >= 0 ? number : undefined;
+    };
+    let position = asPosition(sent?.message_position ?? sent?.position);
+    if (messageId && position === undefined) {
+      try {
+        const result = await lark(
+          ["api", "GET", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`, "--as", "bot"],
+          "",
+        );
+        const message = result?.data?.items?.find((item: any) => item.message_id === messageId);
+        position = asPosition(message?.position ?? message?.message_position);
+      } catch {
+        // The message was sent; missing position only prevents constructing an AppLink.
+      }
+    }
+    return {
+      messageId,
+      chatId: typeof sent?.chat_id === "string" ? sent.chat_id : "",
+      position,
+    };
   }
 
   async function deliver() {
@@ -133,9 +156,19 @@ export default async function feishu({ hub, options, log, signal }: ChannelConte
       try {
         const content = JSON.stringify(render(card));
         let ref = card.ref;
+        let metadata: { chat_id?: string; message_id?: string; message_position?: number } | undefined;
         if (ref) await updateMessage(ref, content);
-        else ref = await sendMessage(card.id, content);
-        await hub.delivered(card.id, card.version, ref);
+        else {
+          const sent = await sendMessage(card.id, content);
+          ref = sent.messageId || null;
+          metadata = {
+            ...(sent.chatId ? { chat_id: sent.chatId } : {}),
+            ...(sent.messageId ? { message_id: sent.messageId } : {}),
+            ...(sent.position !== undefined ? { message_position: sent.position } : {}),
+          };
+        }
+        if (metadata) await hub.delivered(card.id, card.version, ref, metadata);
+        else await hub.delivered(card.id, card.version, ref);
       } catch (error) {
         log(`card ${card.id} not sent: ${error}`);
         await hub.failed(card.id, card.version, String(error)).catch(() => {});

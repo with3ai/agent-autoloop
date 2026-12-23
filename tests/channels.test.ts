@@ -82,7 +82,8 @@ else {
   (async () => {
     if (process.argv[2] !== 'auth') for await (const chunk of process.stdin) {}
     await fetch(${JSON.stringify(url)}, { signal: AbortSignal.timeout(2000) });
-    console.log(JSON.stringify({ ok: true, identities: { user: { openId: 'ou_me' } }, data: { message_id: 'om_5' } }));
+    const isApi = process.argv[2] === 'api';
+    console.log(JSON.stringify({ ok: true, identities: { user: { openId: 'ou_me' } }, data: isApi ? { items: [{ message_id: 'om_5', chat_id: 'oc_5', create_time: '1710000000000' }] } : { message_id: 'om_5', chat_id: 'oc_5' } }));
   })().catch(() => process.exit(1));
 }
 `,
@@ -90,7 +91,7 @@ else {
   );
   const stop = new AbortController();
   const cards = [base, { ...base, version: 2, ref: "om_5" }];
-  let delivered = 0;
+  const delivered: unknown[][] = [];
   const failed: unknown[] = [];
   const hub = {
     async nextCard() {
@@ -98,8 +99,8 @@ else {
       if (!card) stop.abort();
       return { card };
     },
-    async delivered() {
-      delivered++;
+    async delivered(...args: unknown[]) {
+      delivered.push(args);
     },
     async failed(...args: unknown[]) {
       failed.push(args);
@@ -108,8 +109,9 @@ else {
   try {
     await feishu({ hub: hub as any, options: { lark }, log: () => {}, signal: stop.signal });
     assert.deepEqual(failed, []);
-    assert.equal(delivered, 2);
-    assert.equal(requests, 3, "user lookup, send and patch each allowed HTTP to respond");
+    assert.equal(delivered.length, 2);
+    assert.deepEqual(delivered[0], [5, 1, "om_5", { chat_id: "oc_5", message_id: "om_5" }]);
+    assert.equal(requests, 4, "user lookup, send, message lookup and patch each allowed HTTP to respond");
   } finally {
     stop.abort();
     server.closeAllConnections();
@@ -146,6 +148,8 @@ case "$*" in
     echo '{"action_value":"{\\"other\\":1}","operator_id":"ou_me","message_id":"om_5"}'
     exec sleep 30 ;;
   *fail-me*) exit 1 ;;
+  *"api GET"*) echo '{"ok":true,"data":{"items":[{"message_id":"om_5","chat_id":"oc_5","create_time":"1710000000000","msg_type":"interactive"}]}}' ;;
+  *+messages-send*) cat > /dev/null; echo '{"ok":true,"data":{"message_id":"om_5","chat_id":"oc_5"}}' ;;
   *) cat > /dev/null; echo '{"ok":true,"data":{"message_id":"om_5"}}' ;;
 esac
 `,
@@ -183,7 +187,7 @@ esac
     lark,
     readFileSync(lark, "utf8").replace(
       "*fail-me*) exit 1 ;;",
-      '*+messages-send*) body=$(cat); case "$body" in *fail-me*) exit 1 ;; esac; echo \'{"ok":true,"data":{"message_id":"om_5"}}\' ;;',
+      '*+messages-send*) body=$(cat); case "$body" in *fail-me*) exit 1 ;; esac; echo \'{"ok":true,"data":{"message_id":"om_5","chat_id":"oc_5"}}\' ;;',
     ),
   );
   await feishu({ hub: hub as any, options: { user: "ou_me", lark }, log: () => {}, signal: stop.signal });
@@ -197,7 +201,7 @@ esac
   );
   assert.deepEqual(
     calls.find((c) => c[0] === "delivered" && c[2] === 1),
-    ["delivered", 5, 1, "om_5"],
+    ["delivered", 5, 1, "om_5", { chat_id: "oc_5", message_id: "om_5" }],
   );
   assert.deepEqual(
     calls.find((c) => c[0] === "delivered" && c[2] === 2),
